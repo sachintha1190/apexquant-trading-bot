@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApexQuant — Multi-Asset Trading Bot</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%233b82f6'/%3E%3Ctext x='16' y='21' font-family='Arial,sans-serif' font-size='13' font-weight='700' fill='white' text-anchor='middle'%3EAQ%3C/text%3E%3C/svg%3E" />
+  <meta name="description" content="Multi-asset automated paper trading bot covering full technical and fundamental analysis, risk management, and backtesting." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Navigation -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">AQ</div>
+        <div class="brand-text">
+          <h1>ApexQuant</h1>
+          <span class="brand-sub">Multi-Asset Paper Bot</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Primary views">
+        <button id="tab-scanner" class="nav-tab active" data-view="scanner" role="tab" aria-selected="true">Scanner</button>
+        <button id="tab-analysis" class="nav-tab" data-view="analysis" role="tab" aria-selected="false">Analysis</button>
+        <button id="tab-portfolio" class="nav-tab" data-view="portfolio" role="tab" aria-selected="false">Portfolio</button>
+        <button id="tab-backtest" class="nav-tab" data-view="backtest" role="tab" aria-selected="false">Backtest</button>
+        <button id="tab-settings" class="nav-tab" data-view="settings" role="tab" aria-selected="false">Settings</button>
+      </nav>
+
+      <div class="topbar-controls">
+        <div id="bot-status-indicator" class="status-chip status-active" title="Background loop status">
+          <span class="dot"></span>
+          <span id="bot-status-label">Loop Active</span>
+        </div>
+        <label class="toggle-wrap" title="Enable automatic paper-trade execution during scans">
+          <input type="checkbox" id="auto-trade-toggle" />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Auto-Trade</span>
+        </label>
+        <button id="btn-scan-now" class="btn btn-secondary btn-sm">Scan Now</button>
+        <button id="btn-bot-toggle" class="btn btn-ghost btn-sm">Pause</button>
+      </div>
+    </header>
+
+    <!-- Macro Regime Ribbon -->
+    <section class="macro-ribbon" aria-label="Macro market context">
+      <div class="macro-regime-block">
+        <span class="eyebrow">Macro Regime</span>
+        <strong id="macro-regime-text">Loading…</strong>
+      </div>
+      <div id="macro-metrics-strip" class="macro-metrics"></div>
+      <div class="macro-meta">
+        <span id="data-source-badge" class="source-badge">—</span>
+        <span id="last-scan-time" class="muted mono">Never scanned</span>
+      </div>
+    </section>
+
+    <div style="padding:6px 20px;background:#131b24;border-bottom:1px solid #222b36;font-size:12px;color:#98a4b2;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <span><strong style="color:#e8edf2;">Interactive Browser Demo:</strong> Loaded with a real market snapshot. Paper trades &amp; backtests run locally in your browser (<code>localStorage</code>).</span>
+      <a href="https://github.com/sachintha1190/apexquant-trading-bot" target="_blank" rel="noopener" style="color:#3b82f6;text-decoration:none;font-weight:500;">Run Live Python Bot Locally (./run.sh) →</a>
+    </div>
+    <!-- Main Content Views -->
+    <main class="main-content">
+      <!-- VIEW 1: SCANNER & OVERVIEW -->
+      <section id="view-scanner" class="view active" aria-label="Market scanner and overview">
+        <div class="kpi-row">
+          <div class="kpi-box">
+            <span class="kpi-label">Portfolio Equity</span>
+            <span id="kpi-equity" class="kpi-value mono">$100,000.00</span>
+            <span id="kpi-equity-sub" class="kpi-sub mono">Cash: $100,000.00</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Total P&amp;L</span>
+            <span id="kpi-total-pnl" class="kpi-value mono">$0.00</span>
+            <span id="kpi-total-pnl-pct" class="kpi-sub mono">0.00%</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Daily P&amp;L</span>
+            <span id="kpi-daily-pnl" class="kpi-value mono">$0.00</span>
+            <span id="kpi-daily-pnl-pct" class="kpi-sub mono">0.00%</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Open Positions</span>
+            <span id="kpi-positions" class="kpi-value mono">0</span>
+            <span id="kpi-invested" class="kpi-sub mono">Invested: $0.00</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Win Rate / PF</span>
+            <span id="kpi-winrate" class="kpi-value mono">0.0%</span>
+            <span id="kpi-pf" class="kpi-sub mono">PF: 0.00 · DD: 0.0%</span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <h2>Multi-Asset Signal Scanner</h2>
+              <div class="filter-pills" role="group" aria-label="Filter by asset class">
+                <button class="filter-pill active" data-class="all">All</button>
+                <button class="filter-pill" data-class="equity">Equities</button>
+                <button class="filter-pill" data-class="etf">ETFs</button>
+                <button class="filter-pill" data-class="crypto">Crypto</button>
+                <button class="filter-pill" data-class="forex">Forex</button>
+                <button class="filter-pill" data-class="commodity">Commodities</button>
+              </div>
+            </div>
+            <form id="add-ticker-form" class="inline-form">
+              <input type="text" id="new-ticker-input" class="input input-sm mono" placeholder="Add symbol (e.g. AMD, DOGE-USD)" maxlength="20" required />
+              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            </form>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="scanner-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Class</th>
+                  <th class="num">Price</th>
+                  <th class="num">1D %</th>
+                  <th class="num">TA Score</th>
+                  <th class="num">FA Score</th>
+                  <th class="num">Composite</th>
+                  <th>Signal</th>
+                  <th class="num">Conf.</th>
+                  <th class="num">RSI(14)</th>
+                  <th class="num">Stop-Loss</th>
+                  <th class="num">TP1</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="scanner-tbody">
+                <tr><td colspan="13" class="empty-cell">Running initial multi-asset scan…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: DEEP ANALYSIS -->
+      <section id="view-analysis" class="view" aria-label="Deep technical and fundamental analysis">
+        <div class="analysis-toolbar">
+          <form id="analyze-search-form" class="inline-form">
+            <input type="text" id="analyze-symbol-input" class="input mono" placeholder="Symbol (AAPL, BTC-USD, EURUSD=X)" value="AAPL" />
+            <select id="analyze-period" class="select">
+              <option value="3mo">3M</option>
+              <option value="6mo">6M</option>
+              <option value="1y" selected>1Y</option>
+              <option value="2y">2Y</option>
+            </select>
+            <select id="analyze-interval" class="select">
+              <option value="1d" selected>1D</option>
+              <option value="1h">1H</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Analyze</button>
+          </form>
+          <div id="overlay-toggles" class="overlay-toggles">
+            <label class="chip-toggle"><input type="checkbox" data-overlay="sma20" checked /><span>SMA20</span></label>
+            <label class="chip-toggle"><input type="checkbox" data-overlay="sma50" checked /><span>SMA50</span></label>
+            <label class="chip-toggle"><input type="checkbox" data-overlay="sma200" /><span>SMA200</span></label>
+            <label class="chip-toggle"><input type="checkbox" data-overlay="bb" /><span>BB</span></label>
+            <label class="chip-toggle"><input type="checkbox" data-overlay="supertrend" /><span>Supertrend</span></label>
+            <label class="chip-toggle"><input type="checkbox" data-overlay="levels" checked /><span>S/R</span></label>
+          </div>
+        </div>
+
+        <div class="analysis-grid">
+          <div class="chart-column">
+            <div class="panel chart-panel">
+              <div class="chart-header">
+                <div>
+                  <h2 id="an-title">AAPL — Apple Inc.</h2>
+                  <div class="chart-meta">
+                    <span id="an-price" class="price-lg mono">—</span>
+                    <span id="an-change" class="mono">—</span>
+                    <span id="an-class-badge" class="tag">—</span>
+                    <span id="an-source-badge" class="source-badge">—</span>
+                  </div>
+                </div>
+                <div id="an-hover-readout" class="hover-readout mono"></div>
+              </div>
+              <div class="canvas-box canvas-main">
+                <canvas id="price-chart"></canvas>
+              </div>
+              <div class="subchart-row">
+                <div class="subchart-head">
+                  <span>RSI (14)</span>
+                  <span id="sub-rsi-val" class="mono">—</span>
+                </div>
+                <div class="canvas-box canvas-sub">
+                  <canvas id="rsi-chart"></canvas>
+                </div>
+              </div>
+              <div class="subchart-row">
+                <div class="subchart-head">
+                  <span>MACD (12, 26, 9)</span>
+                  <span id="sub-macd-val" class="mono">—</span>
+                </div>
+                <div class="canvas-box canvas-sub">
+                  <canvas id="macd-chart"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="side-column">
+            <!-- Composite Signal & Execution Card -->
+            <div class="panel signal-card">
+              <div class="signal-top">
+                <div>
+                  <span class="eyebrow">Composite Recommendation</span>
+                  <div id="an-action-badge" class="action-hero">—</div>
+                </div>
+                <div class="score-ring-box">
+                  <span id="an-composite-score" class="score-big mono">0.0</span>
+                  <span id="an-confidence" class="muted mono">Conf: —</span>
+                </div>
+              </div>
+              <div id="an-pillar-summary" class="mini-bars"></div>
+
+              <div class="trade-plan-grid">
+                <div><span class="tp-label">Entry</span><strong id="tp-entry" class="mono">—</strong></div>
+                <div><span class="tp-label">Stop-Loss</span><strong id="tp-sl" class="mono bear">—</strong></div>
+                <div><span class="tp-label">Target 1</span><strong id="tp-tp1" class="mono bull">—</strong></div>
+                <div><span class="tp-label">Target 2</span><strong id="tp-tp2" class="mono bull">—</strong></div>
+                <div><span class="tp-label">Suggested Qty</span><strong id="tp-qty" class="mono">—</strong></div>
+                <div><span class="tp-label">Max Risk</span><strong id="tp-risk" class="mono">—</strong></div>
+              </div>
+
+              <div class="quick-trade-bar">
+                <input type="number" id="order-notional-input" class="input input-sm mono" placeholder="USD amount" min="10" step="100" />
+                <button id="btn-quick-buy" class="btn btn-bull btn-sm">Paper Buy</button>
+                <button id="btn-quick-sell" class="btn btn-bear btn-sm">Sell All</button>
+              </div>
+              <ul id="an-rationale-list" class="rationale-list"></ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Detailed TA & FA Sub-Tabs -->
+        <div class="panel detail-tabs-panel">
+          <div class="subtab-bar">
+            <button class="subtab active" data-subtab="ta">Technical Analysis (All Aspects)</button>
+            <button class="subtab" data-subtab="fa">Fundamental Analysis (All Aspects)</button>
+            <button class="subtab" data-subtab="levels">Levels, Patterns &amp; Sentiment</button>
+          </div>
+          <div id="subtab-ta" class="subtab-pane active"></div>
+          <div id="subtab-fa" class="subtab-pane"></div>
+          <div id="subtab-levels" class="subtab-pane"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PORTFOLIO & JOURNAL -->
+      <section id="view-portfolio" class="view" aria-label="Paper portfolio and trade journal">
+        <div class="portfolio-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Account Equity Curve</h2>
+              <button id="btn-reset-account" class="btn btn-ghost btn-sm">Reset Paper Account</button>
+            </div>
+            <div class="canvas-box canvas-equity">
+              <canvas id="equity-chart"></canvas>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Bot Activity Log</h2>
+            </div>
+            <div id="activity-log" class="log-feed mono"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Open Positions</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Class</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Entry</th>
+                  <th class="num">Current</th>
+                  <th class="num">Value</th>
+                  <th class="num">Unrealized P&amp;L</th>
+                  <th class="num">Stop-Loss</th>
+                  <th class="num">Take-Profit</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="positions-tbody">
+                <tr><td colspan="10" class="empty-cell">No open positions</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Executed Trade Journal</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Fill Price</th>
+                  <th class="num">Value</th>
+                  <th class="num">Fee</th>
+                  <th class="num">Realized P&amp;L</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="trades-tbody">
+                <tr><td colspan="9" class="empty-cell">No trades executed yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: BACKTESTER -->
+      <section id="view-backtest" class="view" aria-label="Historical strategy backtester">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Strategy Backtester</h2>
+            <span class="muted">Includes realistic slippage, commissions, ATR stops &amp; trailing stops</span>
+          </div>
+          <form id="backtest-form" class="bt-form">
+            <div class="field">
+              <label for="bt-symbol">Symbol</label>
+              <input type="text" id="bt-symbol" class="input mono" value="AAPL" required />
+            </div>
+            <div class="field">
+              <label for="bt-strategy">Strategy</label>
+              <select id="bt-strategy" class="select">
+                <option value="composite_ta">Composite Multi-Factor TA</option>
+                <option value="trend_following">Trend Following (EMA/SMA/Supertrend)</option>
+                <option value="mean_reversion">Mean Reversion (RSI + Bollinger)</option>
+                <option value="breakout">Volatility Breakout (Donchian + ADX)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bt-period">History</label>
+              <select id="bt-period" class="select">
+                <option value="1y">1 Year</option>
+                <option value="2y" selected>2 Years</option>
+                <option value="5y">5 Years</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bt-capital">Capital ($)</label>
+              <input type="number" id="bt-capital" class="input mono" value="100000" min="1000" step="1000" />
+            </div>
+            <div class="field">
+              <label for="bt-risk">Risk / Trade (%)</label>
+              <input type="number" id="bt-risk" class="input mono" value="1.5" min="0.2" max="10" step="0.1" />
+            </div>
+            <div class="field">
+              <label for="bt-sl">ATR Stop Mult</label>
+              <input type="number" id="bt-sl" class="input mono" value="2.0" min="0.8" max="5" step="0.1" />
+            </div>
+            <div class="field">
+              <label for="bt-rr">Target R:R</label>
+              <input type="number" id="bt-rr" class="input mono" value="2.5" min="1" max="8" step="0.1" />
+            </div>
+            <div class="field field-checkbox">
+              <label><input type="checkbox" id="bt-trailing" checked /> Trailing Stop</label>
+            </div>
+            <button type="submit" id="btn-run-backtest" class="btn btn-primary">Run Backtest</button>
+          </form>
+        </div>
+
+        <div id="bt-results" class="bt-results hidden">
+          <div id="bt-kpis" class="kpi-row"></div>
+          <div class="panel">
+            <div class="panel-header">
+              <h2 id="bt-chart-title">Strategy Equity vs Buy &amp; Hold</h2>
+              <div class="legend">
+                <span class="leg-item"><i class="leg-dot leg-strategy"></i>Strategy</span>
+                <span class="leg-item"><i class="leg-dot leg-bh"></i>Buy &amp; Hold</span>
+              </div>
+            </div>
+            <div class="canvas-box canvas-equity">
+              <canvas id="bt-chart"></canvas>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-header"><h2>Simulated Trades</h2></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Entry Date</th>
+                    <th>Exit Date</th>
+                    <th class="num">Entry</th>
+                    <th class="num">Exit</th>
+                    <th class="num">Qty</th>
+                    <th class="num">P&amp;L ($)</th>
+                    <th class="num">Return (%)</th>
+                    <th>Exit Reason</th>
+                  </tr>
+                </thead>
+                <tbody id="bt-trades-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS -->
+      <section id="view-settings" class="view" aria-label="Bot configuration and risk settings">
+        <div class="panel settings-panel">
+          <div class="panel-header">
+            <h2>Signal Weights, Thresholds &amp; Risk Limits</h2>
+            <span class="muted">Changes apply immediately to future scans</span>
+          </div>
+          <form id="settings-form" class="settings-grid">
+            <div class="settings-group">
+              <h3>Analysis Blend Weights</h3>
+              <div class="field"><label>Technical Weight</label><input type="number" step="0.05" min="0" max="1" name="technical_weight" class="input mono" /></div>
+              <div class="field"><label>Fundamental Weight</label><input type="number" step="0.05" min="0" max="1" name="fundamental_weight" class="input mono" /></div>
+              <div class="field"><label>Macro Weight</label><input type="number" step="0.05" min="0" max="1" name="macro_weight" class="input mono" /></div>
+              <div class="field"><label>Min Confidence to Trade (%)</label><input type="number" step="1" min="20" max="95" name="min_confidence_to_trade" class="input mono" /></div>
+            </div>
+            <div class="settings-group">
+              <h3>Signal Thresholds (-100 to +100)</h3>
+              <div class="field"><label>Strong Buy Threshold</label><input type="number" step="1" min="20" max="90" name="strong_buy_threshold" class="input mono" /></div>
+              <div class="field"><label>Buy Threshold</label><input type="number" step="1" min="5" max="60" name="buy_threshold" class="input mono" /></div>
+              <div class="field"><label>Sell Threshold</label><input type="number" step="1" min="-60" max="-5" name="sell_threshold" class="input mono" /></div>
+              <div class="field"><label>Strong Sell Threshold</label><input type="number" step="1" min="-90" max="-20" name="strong_sell_threshold" class="input mono" /></div>
+            </div>
+            <div class="settings-group">
+              <h3>Risk &amp; Position Management</h3>
+              <div class="field"><label>Max Risk / Trade (%)</label><input type="number" step="0.1" min="0.2" max="5" name="max_risk_per_trade_pct" class="input mono" /></div>
+              <div class="field"><label>Max Position Allocation (%)</label><input type="number" step="1" min="2" max="50" name="max_position_pct" class="input mono" /></div>
+              <div class="field"><label>Max Open Positions</label><input type="number" step="1" min="1" max="30" name="max_open_positions" class="input mono" /></div>
+              <div class="field"><label>Daily Loss Limit (%)</label><input type="number" step="0.5" min="1" max="20" name="daily_loss_limit_pct" class="input mono" /></div>
+              <div class="field"><label>Max Drawdown Limit (%)</label><input type="number" step="1" min="3" max="50" name="max_drawdown_limit_pct" class="input mono" /></div>
+            </div>
+            <div class="settings-group">
+              <h3>Execution &amp; Loop</h3>
+              <div class="field"><label>ATR Stop Multiplier</label><input type="number" step="0.1" min="0.8" max="5" name="atr_stop_multiplier" class="input mono" /></div>
+              <div class="field"><label>TP1 Risk:Reward</label><input type="number" step="0.1" min="1" max="6" name="tp1_rr_ratio" class="input mono" /></div>
+              <div class="field"><label>TP2 Risk:Reward</label><input type="number" step="0.1" min="1.5" max="10" name="tp2_rr_ratio" class="input mono" /></div>
+              <div class="field"><label>Scan Interval (seconds)</label><input type="number" step="30" min="30" max="3600" name="scan_interval_seconds" class="input mono" /></div>
+              <div class="field field-checkbox"><label><input type="checkbox" name="trailing_stop_enabled" /> Enable ATR Trailing Stop</label></div>
+            </div>
+            <div class="settings-actions">
+              <button type="submit" class="btn btn-primary">Save Settings</button>
+              <span id="settings-saved-msg" class="muted"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>Paper Trading Simulator — Educational &amp; analytical tool only. Not financial advice.</span>
+      <span id="footer-scan-count" class="mono">Scans: 0</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="snapshot.js"></script>
+  <script src="demo_api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
