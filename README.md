@@ -19,7 +19,10 @@ Or cross-platform with Python:
 python3 run.py
 ```
 
-The launcher checks dependencies (auto-installing any missing package from `requirements.txt`), starts the FastAPI backend + background trading loop, and serves the dashboard on **http://localhost:8000**.
+The launcher checks dependencies (auto-installing any missing package from `requirements.txt`), initializes the **SQLAlchemy** database (`data/apexquant.db`, or PostgreSQL via `DATABASE_URL`), starts the **FastAPI** backend + **WebSocket** (`/ws/live`) & **SSE** (`/api/stream/prices`) live streams + background scanning loop, and serves the built **React + Vite** dashboard on **http://localhost:8000**.
+
+- **Demo Account:** `demo@apexquant.io` / `demo12345` (or click **Create Account** to register your own isolated portfolio).
+- **React Dev Server (optional hot reload):** `cd frontend && npm install && npm run dev` (proxies `/api` and `/ws` to `http://127.0.0.1:8000` on port `5173`).
 
 ## What It Covers
 

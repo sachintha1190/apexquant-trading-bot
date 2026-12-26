@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def ensure_dependencies() -> None:
-    required = ["fastapi", "uvicorn", "pydantic", "numpy", "pandas", "requests", "yfinance"]
+    required = ["fastapi", "uvicorn", "websockets", "pydantic", "sqlalchemy", "jwt", "bcrypt", "numpy", "pandas", "requests", "yfinance"]
     missing = []
     for mod in required:
         try:

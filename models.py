@@ -1,9 +1,32 @@
-"""Pydantic request/response models for the Trading Bot API."""
+"""Pydantic request/response models for the Trading Bot REST & Auth API."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=255)
+    username: str = Field(..., min_length=2, max_length=60)
+    password: str = Field(..., min_length=6, max_length=128)
+    full_name: str = Field(default="", max_length=120)
+    initial_capital: float = Field(default=100_000.0, gt=100, le=100_000_000)
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=255, description="Email or username")
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[str] = Field(default=None, min_length=4, max_length=255)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 class WatchlistItemRequest(BaseModel):
@@ -20,6 +43,11 @@ class ManualOrderRequest(BaseModel):
     stop_loss: Optional[float] = Field(default=None, gt=0)
     take_profit: Optional[float] = Field(default=None, gt=0)
     reason: str = "Manual trade from dashboard"
+
+
+class PositionStopsRequest(BaseModel):
+    stop_loss: Optional[float] = Field(default=None, gt=0)
+    take_profit: Optional[float] = Field(default=None, gt=0)
 
 
 class BacktestRequest(BaseModel):

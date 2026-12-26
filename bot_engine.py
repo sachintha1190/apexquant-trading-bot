@@ -1,12 +1,11 @@
-"""Autonomous Background Trading Bot Engine orchestrating scanning, risk checks, and paper execution."""
+"""Autonomous Background Trading Bot Engine (Multi-User SQLAlchemy + Live Stream aware)."""
 
 from __future__ import annotations
 
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from config import BotConfig, infer_asset_class
 from data_provider import MarketDataProvider
@@ -18,7 +17,7 @@ from technical_analysis import analyze_technicals
 
 
 class TradingBotEngine:
-    """Thread-safe bot controller running scans and optional paper auto-trading in the background."""
+    """Thread-safe multi-user bot controller running scans and paper auto-trading in the background."""
 
     def __init__(self, config: Optional[BotConfig] = None) -> None:
         self.config = config or BotConfig()
@@ -38,6 +37,7 @@ class TradingBotEngine:
         self.last_error: Optional[str] = None
         self.latest_signals: Dict[str, Dict[str, Any]] = {}
         self.latest_macro: Dict[str, Any] = {}
+        self.on_event: Optional[Callable[[Dict[str, Any]], None]] = None
 
     def start(self) -> None:
         with self._lock:
@@ -61,8 +61,14 @@ class TradingBotEngine:
         if not self.scanning:
             threading.Thread(target=self.run_scan_cycle, kwargs={"force": True}, daemon=True).start()
 
+    def _emit(self, payload: Dict[str, Any]) -> None:
+        if self.on_event:
+            try:
+                self.on_event(payload)
+            except Exception:
+                pass
+
     def _loop(self) -> None:
-        # Initial scan right on startup
         try:
             self.run_scan_cycle(force=False)
         except Exception as exc:
@@ -84,13 +90,14 @@ class TradingBotEngine:
     def analyze_symbol(
         self,
         symbol: str,
+        user_id: Optional[int] = None,
         period: Optional[str] = None,
         interval: Optional[str] = None,
         include_series: bool = True,
         force: bool = False,
         macro_ctx: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Run full end-to-end TA + FA + Macro + Signal analysis for one symbol."""
+        """Run full TA + FA + Macro + Signal analysis for one symbol."""
         sym = symbol.upper().strip()
         p = period or self.config.default_period
         iv = interval or self.config.default_interval
@@ -102,15 +109,24 @@ class TradingBotEngine:
 
         ta = analyze_technicals(df, include_series=include_series)
         fa = analyze_fundamentals(info, df, macro)
-        portfolio = self.broker.get_portfolio_summary()
+
+        equity = self.config.initial_capital
+        user_cfg = self.config
+        if user_id is not None:
+            portfolio = self.broker.get_portfolio_summary(user_id)
+            equity = float(portfolio.get("equity", self.config.initial_capital))
+            u_settings = self.broker.get_user_settings(user_id)
+            user_cfg = BotConfig()
+            user_cfg.update(u_settings)
+
         sig = combine_signals(
             symbol=sym,
             asset_class=asset_class,
             technical=ta,
             fundamental=fa,
             macro=macro,
-            config=self.config,
-            account_equity=float(portfolio.get("equity", self.config.initial_capital)),
+            config=user_cfg,
+            account_equity=equity,
         )
 
         return {
@@ -129,17 +145,15 @@ class TradingBotEngine:
         }
 
     def run_scan_cycle(self, force: bool = False) -> List[Dict[str, Any]]:
-        """Scan entire watchlist, update open positions (SL/TP/trailing), and auto-trade if enabled."""
+        """Scan all watched symbols, update every user's open positions, and run per-user auto-trading."""
         with self._lock:
             if self.scanning:
                 return list(self.latest_signals.values())
             self.scanning = True
 
         try:
-            watchlist = self.broker.get_watchlist()
+            watchlist = self.broker.get_all_watched_symbols()
             macro = self.data.get_macro_context(force=force)
-            portfolio = self.broker.get_portfolio_summary()
-            equity = float(portfolio.get("equity", self.config.initial_capital))
 
             results: Dict[str, Dict[str, Any]] = {}
             price_map: Dict[str, float] = {}
@@ -161,7 +175,7 @@ class TradingBotEngine:
                         fundamental=fa,
                         macro=macro,
                         config=self.config,
-                        account_equity=equity,
+                        account_equity=self.config.initial_capital,
                     )
                     ind = ta.get("indicators", {})
                     return {
@@ -204,18 +218,20 @@ class TradingBotEngine:
                         if res.get("atr14"):
                             atr_map[res["symbol"]] = float(res["atr14"])
 
-            # Update held positions + SL/TP/trailing stops
+            # Update open positions across all users (SL/TP/trailing stops)
             closed = self.broker.update_market_prices(
                 price_map,
                 trailing_updater=self.risk.compute_trailing_stop,
                 atr_map=atr_map,
             )
-            if closed:
-                self.broker.log("INFO", f"Auto-closed {len(closed)} position(s) via SL/TP")
+            for trade in closed:
+                self._emit({"type": "trade_executed", "trade": trade, "user_id": trade.get("user_id")})
 
-            # Auto-execution if enabled
-            if self.config.auto_trade_enabled:
-                self._auto_execute_signals(results)
+            # Per-user auto-trading if enabled
+            for uid in self.broker.get_user_ids():
+                u_settings = self.broker.get_user_settings(uid)
+                if u_settings.get("auto_trade_enabled"):
+                    self._auto_execute_for_user(uid, u_settings, results)
 
             with self._lock:
                 self.latest_signals = results
@@ -224,24 +240,44 @@ class TradingBotEngine:
                 self.scan_count += 1
                 self.last_error = None
 
-            self.broker.log("INFO", f"Scan #{self.scan_count} complete: {len(results)} assets analyzed (macro: {macro.get('regime')})")
+            self.broker.log(
+                "INFO",
+                f"Scan #{self.scan_count} complete: {len(results)} assets analyzed (macro: {macro.get('regime')})",
+            )
+            self._emit({
+                "type": "scan_complete",
+                "scan_count": self.scan_count,
+                "last_scan_at": self.last_scan_at,
+                "macro": macro,
+            })
             return sorted(results.values(), key=lambda x: abs(float(x.get("composite_score") or 0)), reverse=True)
         finally:
             with self._lock:
                 self.scanning = False
 
-    def _auto_execute_signals(self, results: Dict[str, Dict[str, Any]]) -> None:
-        portfolio = self.broker.get_portfolio_summary()
+    def _auto_execute_for_user(
+        self,
+        user_id: int,
+        user_settings: Dict[str, Any],
+        results: Dict[str, Dict[str, Any]],
+    ) -> None:
+        cfg = BotConfig()
+        cfg.update(user_settings)
+        user_risk = RiskManager(cfg)
+        user_syms = {w["symbol"] for w in self.broker.get_watchlist(user_id)}
+        user_results = {k: v for k, v in results.items() if k in user_syms}
+
+        portfolio = self.broker.get_portfolio_summary(user_id)
         held = {p["symbol"]: p for p in portfolio.get("positions", [])}
 
-        # First evaluate exits on held positions
         for sym, pos in list(held.items()):
-            sig = results.get(sym)
+            sig = user_results.get(sym)
             if not sig:
                 continue
-            if sig["action"] in {"SELL", "STRONG SELL"} and float(sig["confidence"]) >= self.config.min_confidence_to_trade:
+            if sig["action"] in {"SELL", "STRONG SELL"} and float(sig["confidence"]) >= cfg.min_confidence_to_trade:
                 try:
-                    self.broker.execute_order(
+                    trade = self.broker.execute_order(
+                        user_id,
                         sym,
                         "SELL",
                         float(sig["price"]),
@@ -249,32 +285,30 @@ class TradingBotEngine:
                         reason=f"Auto {sig['action']} (score {sig['composite_score']:+.1f}, conf {sig['confidence']:.0f}%)",
                         asset_class=sig.get("asset_class"),
                     )
+                    self._emit({"type": "trade_executed", "trade": trade, "user_id": user_id})
                 except Exception as exc:
-                    self.broker.log("ERROR", f"Auto sell error for {sym}: {exc}")
+                    self.broker.log("ERROR", f"Auto sell error for {sym}: {exc}", user_id=user_id)
 
-        # Refresh portfolio after exits
-        portfolio = self.broker.get_portfolio_summary()
-        # Rank entry candidates by composite score descending
+        portfolio = self.broker.get_portfolio_summary(user_id)
         candidates = sorted(
-            results.values(),
+            user_results.values(),
             key=lambda x: float(x.get("composite_score") or 0),
             reverse=True,
         )
         for sig in candidates:
             if sig["action"] not in {"BUY", "STRONG BUY"}:
                 continue
-            if float(sig["confidence"]) < self.config.min_confidence_to_trade:
+            if float(sig["confidence"]) < cfg.min_confidence_to_trade:
                 continue
             plan = sig.get("trade_plan") or {}
             qty = float(plan.get("suggested_qty") or 0)
             entry = float(sig.get("price") or 0)
-            notional = qty * entry
             if qty <= 0 or entry <= 0:
                 continue
-            allowed, reason = self.risk.check_entry_allowed(
+            allowed, _ = user_risk.check_entry_allowed(
                 symbol=sig["symbol"],
                 side="BUY",
-                notional_usd=notional,
+                notional_usd=qty * entry,
                 stop_loss=float(plan.get("stop_loss") or 0),
                 entry_price=entry,
                 quantity=qty,
@@ -282,7 +316,8 @@ class TradingBotEngine:
             )
             if allowed:
                 try:
-                    self.broker.execute_order(
+                    trade = self.broker.execute_order(
+                        user_id,
                         sig["symbol"],
                         "BUY",
                         entry,
@@ -292,21 +327,24 @@ class TradingBotEngine:
                         reason=f"Auto {sig['action']} (score {sig['composite_score']:+.1f}, conf {sig['confidence']:.0f}%)",
                         asset_class=sig.get("asset_class"),
                     )
-                    portfolio = self.broker.get_portfolio_summary()
+                    self._emit({"type": "trade_executed", "trade": trade, "user_id": user_id})
+                    portfolio = self.broker.get_portfolio_summary(user_id)
                 except Exception as exc:
-                    self.broker.log("ERROR", f"Auto buy error for {sig['symbol']}: {exc}")
+                    self.broker.log("ERROR", f"Auto buy error for {sig['symbol']}: {exc}", user_id=user_id)
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self, user_id: Optional[int] = None) -> Dict[str, Any]:
+        settings = self.broker.get_user_settings(user_id) if user_id is not None else self.config.to_dict()
+        wl_count = len(self.broker.get_watchlist(user_id))
         with self._lock:
             return {
                 "running": self.running,
                 "scanning": self.scanning,
-                "auto_trade_enabled": self.config.auto_trade_enabled,
-                "scan_interval_seconds": self.config.scan_interval_seconds,
+                "auto_trade_enabled": bool(settings.get("auto_trade_enabled", False)),
+                "scan_interval_seconds": int(settings.get("scan_interval_seconds", self.config.scan_interval_seconds)),
                 "scan_count": self.scan_count,
                 "last_scan_at": self.last_scan_at,
                 "last_error": self.last_error,
-                "watchlist_count": len(self.broker.get_watchlist()),
+                "watchlist_count": wl_count,
                 "macro": self.latest_macro,
-                "settings": self.config.to_dict(),
+                "settings": settings,
             }
