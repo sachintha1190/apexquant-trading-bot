@@ -1,6 +1,6 @@
 # ApexQuant — Multi-Asset Trading Bot
 
-### ▶️ [Live Demo (GitHub Pages)](https://sachintha1190.github.io/apexquant-trading-bot/)
+### ▶️ [Live Demo (GitHub Pages)](https://sachintha1190.github.io/apexquant-trading-bot/) &nbsp;|&nbsp; [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/sachintha1190/apexquant-trading-bot/blob/main/ApexQuant_Colab.ipynb)
 
 A turnkey, single-command **multi-asset paper trading bot** with an interactive web dashboard, autonomous background scanning loop, historical strategy backtester, and full-spectrum **technical** and **fundamental** analysis.
 
